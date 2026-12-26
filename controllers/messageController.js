@@ -2,7 +2,6 @@ const Chat = require("../models/Chat");
 const Message = require("../models/Message");
 const User = require("../models/User");
 
-const createNotification = require("../utils/createNotification");
 const pointCost = require("../config/pointCost");
 const {
   deleteImage,
@@ -281,7 +280,7 @@ exports.sendMessage = async (req, res) => {
           {
             lastMessageAt: newMessage.createdAt,
             lastMessage: null,
-          },
+          }, 
         ],
       },
       {
@@ -295,31 +294,28 @@ exports.sendMessage = async (req, res) => {
 
     await publishToUser(receiverId, "new-message", newMessage.toObject());
 
-    // Notification should not block success response
-    try {
-      await createNotification({
-        receiver: receiverId,
-        sender: senderId,
-        type: "message",
-        title: "New Message",
-        message: `${req.user.fullName || "Someone"} sent you a message.`,
-        data: {
-          chatId: chat._id,
-          messageId: newMessage._id,
-          message: newMessage.message,
-          messageType: newMessage.messageType,
-          senderName: req.user.fullName,
-        },
-      });
-    } catch (notificationError) {
-      console.error("Notification send failed:", notificationError);
-    }
+    const receiverUnreadCount = await Message.countDocuments({
+      receiver: receiverId,
+      seen: false,
+      deletedForEveryone: false,
+    });
+    await publishToUser(receiverId, "unread-message-count", {
+      unreadCount: receiverUnreadCount,
+      chatId: chat._id,
+    });
+
+    const remainingPoints =
+      sender.accountType === "real" &&
+      sender.role === "user" &&
+      req.chatPointCost > 0
+        ? await User.findById(senderId).select("points")
+        : sender;
 
     res.status(201).json({
       success: true,
       message: "Message sent successfully.",
       pointCost: req.chatPointCost || 0,
-      remainingPoints: user.points,
+      remainingPoints: Number(remainingPoints?.points ?? sender.points) || 0,
       data: newMessage,
     });
   } catch (error) {
@@ -525,6 +521,101 @@ exports.getMessages = async (req, res) => {
 };
 
 //... Mark Message as Seen ../
+exports.getUnreadMessageCount = async (req, res) => {
+  try {
+    const unreadCount = await Message.countDocuments({
+      receiver: req.user._id,
+      seen: false,
+      deletedForEveryone: false,
+    });
+
+    return res.status(200).json({
+      success: true,
+      unreadCount,
+    });
+  } catch (error) {
+    console.error("Get unread message count error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve unread message count.",
+    });
+  }
+};
+
+exports.markChatAsSeen = async (req, res) => {
+  try {
+    const { chatId } = req.params;
+    const chat = await Chat.findById(chatId);
+
+    if (!chat) {
+      return res.status(404).json({
+        success: false,
+        message: "Chat not found.",
+      });
+    }
+
+    const userId = req.user._id.toString();
+    const isParticipant = chat.participants.some(
+      (participantId) => participantId.toString() === userId,
+    );
+
+    let isAssignedModerator = false;
+    if (req.user.role === "moderator") {
+      const assignment = await FakeAccountAssignment.findOne({
+        chat: chatId,
+        moderator: req.user._id,
+        status: "active",
+      });
+      isAssignedModerator = Boolean(assignment);
+    }
+
+    if (!isParticipant && !isAssignedModerator) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied.",
+      });
+    }
+
+    const result = await Message.updateMany(
+      {
+        chat: chatId,
+        receiver: req.user._id,
+        seen: false,
+        deletedForEveryone: false,
+      },
+      { $set: { seen: true } },
+    );
+
+    const unreadCount = await Message.countDocuments({
+      receiver: req.user._id,
+      seen: false,
+      deletedForEveryone: false,
+    });
+
+    await publishToUser(chat.participants, "chat-read", {
+      chatId: chat._id,
+      readBy: req.user._id,
+      updatedCount: result.modifiedCount,
+      unreadCount,
+    });
+    await publishToUser(req.user._id, "unread-message-count", {
+      unreadCount,
+      chatId: chat._id,
+    });
+
+    return res.status(200).json({
+      success: true,
+      updatedCount: result.modifiedCount,
+    });
+  } catch (error) {
+    console.error("Mark chat as seen error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to mark conversation as read.",
+    });
+  }
+};
+
 exports.markAsSeen = async (req, res) => {
   try {
     const { messageId } = req.params;
@@ -599,6 +690,17 @@ exports.markAsSeen = async (req, res) => {
       seenBy: req.user._id,
       chatId: chat._id,
     };
+
+    const unreadCount = await Message.countDocuments({
+      receiver: req.user._id,
+      seen: false,
+      deletedForEveryone: false,
+    });
+
+    await publishToUser(req.user._id, "unread-message-count", {
+      unreadCount,
+      chatId: chat._id,
+    });
 
     const publishResults = await Promise.allSettled(
       chat.participants.map((participantId) =>

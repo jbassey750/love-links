@@ -19,6 +19,8 @@ const routes = [
   ["get", "/api/chats/{chatId}", "Chats", "Get one chat", true],
   ["patch", "/api/chats/{chatId}", "Chats", "Deactivate a chat", true],
   ["post", "/api/messages", "Messages", "Send text or image message", true, "multipart/form-data", ["chatId","message","messageType"],["image"]],
+  ["get", "/api/messages/unread/count", "Messages", "Get total unread message count", true],
+  ["patch", "/api/messages/chat/{chatId}/read", "Messages", "Mark all messages in a conversation as read", true],
   ["get", "/api/messages/{chatId}", "Messages", "Get messages", true],
   ["get", "/api/messages/{messageId}/image", "Messages", "Get message image", true],
   ["patch", "/api/messages/{messageId}/seen", "Messages", "Mark message seen", true],

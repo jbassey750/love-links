@@ -4,10 +4,11 @@ const Notification = require("../models/Notification");
 /**
  * Get Logged-in User Notifications 
  */
-exports.getNotifications = async (req, res) => {
+exports.getNotifications = async (req, res) => { 
   try {
     const notifications = await Notification.find({
       receiver: req.user._id,
+      type: { $ne: "message" },
     })
 
       .populate("sender", "fullName photo")
@@ -84,6 +85,7 @@ exports.markAllAsRead = async (req, res) => {
       {
         receiver: req.user._id,
         isRead: false,
+        type: { $ne: "message" },
       },
       {
         $set: {
@@ -153,7 +155,7 @@ exports.getUnreadCount = async (req, res) => {
   try {
     const count = await Notification.countDocuments({
       receiver: req.user._id,
-
+      type: { $ne: "message" },
       isRead: false,
     });
 

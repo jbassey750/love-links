@@ -11,6 +11,10 @@ sendMessage,
 
 getMessages,
 
+getUnreadMessageCount,
+
+markChatAsSeen,
+
 getMessageImage,
 
 markAsSeen,
@@ -71,6 +75,10 @@ const parseChatImage = (req, res, next) => {
 };
 
 router.post("/", protect, parseChatImage, checkChatPoints, sendMessage);
+
+router.get("/unread/count", protect, getUnreadMessageCount);
+
+router.patch("/chat/:chatId/read", protect, markChatAsSeen);
 
 router.get("/:chatId", protect, getMessages);
 

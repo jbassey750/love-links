@@ -3,7 +3,6 @@ const { publishToUser } = require("../services/realtimeEventService");
 const Message = require("../models/Message");
 const User = require("../models/User");
 const FakeAccountAssignment = require("../models/FakeAccountAssignment");
-const createNotification = require("../utils/createNotification");
 const { checkExpiredAssignments } = require("../services/assignmentExpiryService");
 
 const REPLY_CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
@@ -299,36 +298,17 @@ exports.replyAsFakeUser = async (req, res) => {
       populatedMessage,
     );
 
-    // ==========================================
-    // Create notification for real/premium user
-    // ==========================================
+    const unreadCount = await Message.countDocuments({
+      receiver: assignment.realUser._id,
+      seen: false,
+      deletedForEveryone: false,
+    });
+    await publishToUser(
+      assignment.realUser._id,
+      "unread-message-count",
+      { unreadCount, chatId: assignment.chat._id },
+    );
 
-    try {
-      await createNotification({
-        receiver: assignment.realUser._id,
-        sender: assignment.fakeUser._id,
-        type: "message",
-        title: "New Message",
-        message: `${assignment.fakeUser.fullName || "Someone"} sent you a message.`,
-        data: {
-          chatId: assignment.chat._id,
-          messageId: newMessage._id,
-          message: newMessage.message,
-          messageType: newMessage.messageType,
-          senderName: assignment.fakeUser.fullName,
-        },
-      });
-
-      console.log(
-        "✅ Notification created for:",
-        assignment.realUser._id.toString(),
-      );
-    } catch (notificationError) {
-      console.error(
-        "❌ Failed to create message notification:",
-        notificationError,
-      );
-    }
 
     return res.status(201).json({
       success: true,

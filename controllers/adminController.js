@@ -1230,19 +1230,6 @@ exports.startAdminConversation = async (req, res) => {
     // Create notification for recipient
     // =========================================================
 
-    await createNotification({
-      receiver: recipient._id,
-      sender: req.user._id,
-      type: "message",
-      title: `Message from ${fakeUser.fullName}`,
-      message: message.trim(),
-      data: {
-        chatId: chat._id,
-        matchId: match._id,
-        messageId: newMessage._id,
-        senderType: "fake",
-      },
-    });
 
     // =========================================================
     // Send real-time Socket.IO notification
@@ -1291,6 +1278,16 @@ exports.startAdminConversation = async (req, res) => {
         photo: fakeUser.photo,
         accountType: "fake",
       },
+    });
+
+    const unreadCount = await Message.countDocuments({
+      receiver: recipient._id,
+      seen: false,
+      deletedForEveryone: false,
+    });
+    await publishToUser(recipient._id, "unread-message-count", {
+      unreadCount,
+      chatId: chat._id,
     });
 
     // =========================================================

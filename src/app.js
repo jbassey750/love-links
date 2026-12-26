@@ -39,6 +39,7 @@ const allowedOrigins = new Set([
   "http://localhost:5173",
   "http://localhost:5174",
   "http://localhost:5000",
+  "https://enamora-app.com",
   "https://e-chat.miinify.com",
 ].filter(Boolean).map((origin) => origin.replace(/\/+$/, "")));
 
@@ -53,10 +54,11 @@ const corsOptions = {
       return callback(null, true);
     }
 
-    const corsError = new Error("Origin not allowed by CORS");
-    corsError.status = 403;
-    corsError.code = "CORS_NOT_ALLOWED";
-    return callback(corsError);
+    const error = new Error("Origin not allowed by CORS");
+    error.code = "CORS_NOT_ALLOWED";
+    error.status = 403;
+
+    return callback(error);
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -71,6 +73,7 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
+
 app.use(helmet({
   crossOriginResourcePolicy: { policy: "cross-origin" },
 }));
