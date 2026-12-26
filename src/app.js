@@ -31,13 +31,8 @@ const app = express();
 
 app.disable("x-powered-by");
 app.set("trust proxy", process.env.TRUST_PROXY ? 1 : false);
-app.use(helmet({
-  crossOriginResourcePolicy: { policy: "cross-origin" },
-}));
-app.use(globalLimiter);
 
 console.log("CLIENT_URL:", process.env.CLIENT_URL);
-
 
 const allowedOrigins = new Set([
   process.env.CLIENT_URL,
@@ -76,8 +71,14 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: "cross-origin" },
+}));
 
 
+app.use(globalLimiter);
+      
+                       
 app.use((req, res, next) => {
   if (
     req.method === "OPTIONS" &&
