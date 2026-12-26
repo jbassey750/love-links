@@ -224,35 +224,46 @@ exports.sendMessage = async (req, res) => {
       }
     }
 
-    const user = await User.findById(senderId);
+    const sender = await User.findById(senderId);
 
-    if (!user) {
+    if (!sender) {
+      await Message.deleteOne({ _id: newMessage._id });
+      if (imageFileId) await deleteImage(imageFileId).catch(() => {});
       return res.status(404).json({
         success: false,
         message: "User not found.",
       });
     }
 
-    // ==========================================
-    // Deduct points only for regular users
-    // ==========================================
-    // ==========================================
-    // Deduct points only from real regular users
-    // ==========================================
-    if (user.accountType === "real" && user.role === "user") {
-      user.points -= req.chatPointCost;
-      await user.save();
-
-      console.log(
-        "Points deducted for user:",
-        user._id.toString(),
-        "new points:",
-        user.points,
+    if (
+      sender.accountType === "real" &&
+      sender.role === "user" &&
+      req.chatPointCost > 0
+    ) {
+      const deductedUser = await User.findOneAndUpdate(
+        {
+          _id: senderId,
+          accountType: "real",
+          role: "user",
+          points: { $gte: req.chatPointCost },
+        },
+        { $inc: { points: -req.chatPointCost } },
+        { new: true },
       );
-    } else {
-      console.log("No points deducted.", {
-        accountType: user.accountType,
-        role: user.role,
+
+      if (!deductedUser) {
+        await Message.deleteOne({ _id: newMessage._id });
+        if (imageFileId) await deleteImage(imageFileId).catch(() => {});
+        return res.status(403).json({
+          success: false,
+          message:
+            "You don't have enough chat points. Please purchase more points.",
+        });
+      }
+
+      console.log("Points deducted atomically for user:", {
+        userId: deductedUser._id.toString(),
+        newPoints: deductedUser.points,
       });
     }
 

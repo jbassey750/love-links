@@ -66,8 +66,9 @@ module.exports = async (req, res, next) => {
     return next();
   } catch (error) {
     console.error("[Chat points] Verification failed", {
-      stage,
-      messageType: type,
+      stage: "chat-point-verification",
+      messageType:
+        typeof req.body?.messageType === "string" ? req.body.messageType : null,
       userId: req.user?._id?.toString?.(),
       error: error.message,
     });

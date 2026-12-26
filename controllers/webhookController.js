@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const {
   processVerifiedPayment,
 } = require("../services/paymentProcessingService");
@@ -7,7 +8,24 @@ exports.flutterwaveWebhook = async (req, res) => {
     // Verify Flutterwave signature
     const signature = req.headers["verif-hash"];
 
-    if (!signature || signature !== process.env.FLW_WEBHOOK_SECRET_HASH) {
+    const webhookSecret =
+      process.env.FLW_WEBHOOK_SECRET_HASH ||
+      process.env.FLW_WEBHOOK_SECRET;
+
+    if (!webhookSecret || !signature) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid webhook signature.",
+      });
+    }
+
+    const supplied = Buffer.from(signature);
+    const expected = Buffer.from(webhookSecret);
+
+    if (
+      supplied.length !== expected.length ||
+      !crypto.timingSafeEqual(supplied, expected)
+    ) {
       return res.status(401).json({
         success: false,
         message: "Invalid webhook signature.",

@@ -3,6 +3,9 @@ node_modules/
 
 # Environment variables
 .env
+firebase-service-account*.json
+*firebase-adminsdk*.json
+enamora-fcm-firebase-adminsdk.json
 
 # Logs
 logs/

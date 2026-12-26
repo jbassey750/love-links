@@ -7,9 +7,10 @@ const {
   verifyOTP,
   sendOTP,
 } = require("../controllers/otpController");
+const { otpLimiter } = require("../middleware/rateLimiters");
 
-router.post("/send", sendOTP);
-router.post("/verify", verifyOTP); 
+router.post("/send", otpLimiter, sendOTP);
+router.post("/verify", otpLimiter, verifyOTP); 
 // router.post("/resend", resendOTP);
 
 module.exports = router; 

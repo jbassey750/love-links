@@ -7,7 +7,19 @@ exports.updateLocation = async (req, res) => {
   try {
     const { latitude, longitude } = req.body;
 
-    if (!latitude || !longitude) {
+    const parsedLatitude = Number(latitude);
+    const parsedLongitude = Number(longitude);
+
+    if (
+      latitude === undefined ||
+      longitude === undefined ||
+      !Number.isFinite(parsedLatitude) ||
+      !Number.isFinite(parsedLongitude) ||
+      parsedLatitude < -90 ||
+      parsedLatitude > 90 ||
+      parsedLongitude < -180 ||
+      parsedLongitude > 180
+    ) {
       return res.status(400).json({
         success: false,
         message: "Latitude and longitude are required.",
@@ -21,8 +33,8 @@ exports.updateLocation = async (req, res) => {
           country: "",
           state: "",
           city: "",
-          latitude,
-          longitude,
+          latitude: parsedLatitude,
+          longitude: parsedLongitude,
         },
       },
       {

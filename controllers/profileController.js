@@ -16,6 +16,7 @@ const cleanUser = (user) => {
   const cleaned = user.toObject ? user.toObject() : { ...user };
   delete cleaned.password;
   delete cleaned.__v;
+  delete cleaned.fcmTokens;
   return cleaned;
 };
 
@@ -310,6 +311,57 @@ exports.deleteProfilePhoto = async (req, res) => {
 
 
 // Get another user's public profile
+exports.registerFcmToken = async (req, res) => {
+  try {
+    const token = typeof req.body.token === "string" ? req.body.token.trim() : "";
+    if (!token) {
+      return res.status(400).json({
+        success: false,
+        message: "FCM device token is required.",
+      });
+    }
+
+    await User.updateOne(
+      { _id: req.user._id },
+      { $addToSet: { fcmTokens: token } },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Push notification device registered.",
+    });
+  } catch (error) {
+    console.error("Register FCM token error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to register push notification device.",
+    });
+  }
+};
+
+exports.unregisterFcmToken = async (req, res) => {
+  try {
+    const token = typeof req.body.token === "string" ? req.body.token.trim() : "";
+    if (token) {
+      await User.updateOne(
+        { _id: req.user._id },
+        { $pull: { fcmTokens: token } },
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Push notification device removed.",
+    });
+  } catch (error) {
+    console.error("Unregister FCM token error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to remove push notification device.",
+    });
+  }
+};
+
 exports.getUserProfile = async (req, res) => {
   try {
     const { userId } = req.params;

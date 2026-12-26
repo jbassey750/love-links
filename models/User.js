@@ -201,6 +201,12 @@ const UserSchema = new mongoose.Schema(
       default: 0,
     },
 
+    fcmTokens: {
+      type: [String],
+      default: [],
+      select: false,
+    },
+
     accountType: {
       type: String,
       enum: ["real", "fake"],

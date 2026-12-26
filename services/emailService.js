@@ -1,5 +1,14 @@
 const nodemailer = require("nodemailer");
 
+const escapeHtml = (value) =>
+  String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
+
 const safeEmailError = (error) => {
   const safeMessage = String(error?.message || "Email provider request failed")
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]")
@@ -101,6 +110,7 @@ transporter
  */
 const sendOTPEmail = async ({ email, otp, fullName }) => {
   try {
+    const safeName = escapeHtml(fullName || "there");
     const mailOptions = {
       from: `"Enamora" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
       to: email,
@@ -121,7 +131,7 @@ const sendOTPEmail = async ({ email, otp, fullName }) => {
             </div>
             <div style="padding:35px 30px;">
               <h2 style="margin-top:0;color:#333333;font-family:Georgia,serif;">Verify your email</h2>
-              <p style="color:#666666;font-size:15px;line-height:1.6;">Hi ${fullName || "there"},</p>
+              <p style="color:#666666;font-size:15px;line-height:1.6;">Hi ${safeName},</p>
               <p style="color:#666666;font-size:15px;line-height:1.6;">
                 Welcome to Enamora! Please use the verification code below to confirm your email address and continue discovering meaningful connections.
               </p>

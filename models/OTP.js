@@ -46,6 +46,12 @@ const OTPSchema = new mongoose.Schema(
       default: null,
     },
 
+    loginChallengeHash: {
+      type: String,
+      select: false,
+      default: null,
+    },
+
     requestCount: {
       type: Number,
       default: 1,

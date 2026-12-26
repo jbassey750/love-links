@@ -1,7 +1,6 @@
 const User = require("../models/User");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const cloudinary = require("../config/cloudinary");
 const supabase = require("../config/supabase");
 const crypto = require("crypto");
 const { sendPasswordResetEmail } = require("../services/emailService");
@@ -25,10 +24,41 @@ const generateToken = (user) => {
   );
 };
 
+const logStorageError = (label, error) => {
+  console.error(label, {
+    name: error?.name,
+    message: error?.message,
+    status: error?.status,
+    statusCode: error?.statusCode,
+    code: error?.code,
+    error: error?.error,
+    details: error?.details,
+    hint: error?.hint,
+  });
+};
+
+const removeProfilePhoto = async (filePath) => {
+  if (!filePath) return;
+
+  try {
+    const { error } = await supabase.storage
+      .from("profile-images")
+      .remove([filePath]);
+
+    if (error) logStorageError("[Signup] Profile photo cleanup failed:", error);
+  } catch (error) {
+    logStorageError("[Signup] Profile photo cleanup threw:", error);
+  }
+};
+
 /**
  * SIGN UP
  */
 exports.signup = async (req, res) => {
+  let uploadedFilePath = null;
+  let createdUserId = null;
+  let profileUploadFailed = false;
+
   try {
     let {
       email,
@@ -269,31 +299,56 @@ exports.signup = async (req, res) => {
     // ===============================
 
     let photoUrl = "";
+    console.info("[Signup] Profile photo request:", {
+      fileExists: Boolean(req.file),
+      originalName: req.file?.originalname || null,
+      mimeType: req.file?.mimetype || null,
+      size: req.file?.size ?? null,
+      bufferExists: Buffer.isBuffer(req.file?.buffer),
+      supabaseUrlConfigured: Boolean(process.env.SUPABASE_URL),
+      supabaseKeyConfigured: Boolean(process.env.SUPABASE_SECRET_KEY),
+    });
 
     if (req.file) {
-      const fileExtension =
-        req.file.originalname.split(".").pop()?.toLowerCase() || "jpg";
+      if (!Buffer.isBuffer(req.file.buffer)) {
+        throw new Error("Profile photo file buffer is missing.");
+      }
+
+      const mimeExtensions = {
+        "image/jpeg": "jpg",
+        "image/jpg": "jpg",
+        "image/jfif": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+      };
+
+      const fileExtension = mimeExtensions[req.file.mimetype] || "jpg";
+
+      // const fileExtension =
+      // req.file.originalname.split(".").pop()?.toLowerCase() || "jpg";
 
       const fileName = `profile-${Date.now()}-${Math.random()
         .toString(36)
         .substring(2, 10)}.${fileExtension}`;
 
       const filePath = `profiles/${fileName}`;
+      uploadedFilePath = filePath;
+      const contentType =
+        req.file.mimetype === "image/jfif" || req.file.mimetype === "image/jpg"
+          ? "image/jpeg"
+          : req.file.mimetype;
 
       const { error: uploadError } = await supabase.storage
         .from("profile-images")
         .upload(filePath, req.file.buffer, {
-          contentType: req.file.mimetype,
+          contentType,
           upsert: false,
         });
 
       if (uploadError) {
-        console.error("Supabase Upload Error:", uploadError);
-
-        return res.status(500).json({
-          success: false,
-          message: "Unable to upload profile photo.",
-        });
+        profileUploadFailed = true;
+        logStorageError("[Signup] Supabase profile photo upload failed:", uploadError);
+        throw uploadError;
       }
 
       const { data: publicUrlData } = supabase.storage
@@ -307,7 +362,7 @@ exports.signup = async (req, res) => {
     // Create User
     // ===============================
 
-    const user = await User.create({
+    const user = new User({
       username,
       email,
       password: hashedPassword,
@@ -324,10 +379,12 @@ exports.signup = async (req, res) => {
       interests,
       photo: photoUrl,
     });
+    createdUserId = user._id;
+    await user.save();
 
     // ===============================
     // Generate Token
-    // =============================== 
+    // ===============================
 
     const token = generateToken(user);
 
@@ -348,11 +405,30 @@ exports.signup = async (req, res) => {
       user: safeUser,
     });
   } catch (error) {
-    console.error("Signup Error:", error);
+    if (createdUserId) {
+      try {
+        await User.deleteOne({ _id: createdUserId });
+      } catch (cleanupError) {
+        console.error("[Signup] Partial account cleanup failed:", {
+          name: cleanupError.name,
+          message: cleanupError.message,
+        });
+      }
+    }
+
+    await removeProfilePhoto(uploadedFilePath);
+
+    console.error("[Signup] Signup failed:", {
+      name: error.name,
+      message: error.message,
+      code: error.code,
+    });
 
     return res.status(500).json({
       success: false,
-      message: error.message,
+      message: profileUploadFailed
+        ? "Unable to upload profile photo."
+        : error.message,
     });
   }
 };
@@ -448,6 +524,7 @@ exports.login = async (req, res) => {
     const otpResponse = {
       requiresOTP: true,
       emailSent: delivery.emailSent,
+      otpChallenge: delivery.otpChallenge || null,
       userId: user._id,
       email: user.email,
       fullName: user.fullName,
@@ -484,14 +561,16 @@ exports.login = async (req, res) => {
     if (delivery.status === "delivery_failed") {
       return res.status(503).json({
         success: false,
-        message: "Login requires email verification, but email delivery is temporarily unavailable. No verification code was sent; please try again shortly.",
+        message:
+          "Login requires email verification, but email delivery is temporarily unavailable. No verification code was sent; please try again shortly.",
         ...otpResponse,
       });
     }
 
     return res.status(200).json({
       success: true,
-      message: "Login requires email verification. A verification code was sent to your email.",
+      message:
+        "Login requires email verification. A verification code was sent to your email.",
       ...otpResponse,
     });
   } catch (error) {
@@ -545,14 +624,13 @@ exports.moderatorLogin = async (req, res) => {
     // The extra check for a value makes this safe
     // for moderators created before the new field
     // was added to the User model.
-    if (
-      user.moderatorAccountStatus &&
-      user.moderatorAccountStatus !== "active"
-    ) {
+    const moderatorStatus =
+      user.subscription?.moderatorAccountStatus || "active";
+    if (moderatorStatus !== "active") {
       return res.status(403).json({
         success: false,
         message:
-          user.moderatorAccountStatus === "suspended"
+          moderatorStatus === "suspended"
             ? "Your moderator account has been suspended."
             : "Your moderator account has been deactivated.",
       });
@@ -635,8 +713,6 @@ exports.logout = async (req, res) => {
   }
 };
 
-
-
 /**
  * Request a password-reset email
  */
@@ -648,7 +724,9 @@ exports.forgotPassword = async (req, res) => {
   };
 
   try {
-    const email = String(req.body.email || "").trim().toLowerCase();
+    const email = String(req.body.email || "")
+      .trim()
+      .toLowerCase();
 
     if (!email) {
       return res.status(400).json({
@@ -739,10 +817,7 @@ exports.resetPassword = async (req, res) => {
       });
     }
 
-    const hashedToken = crypto
-      .createHash("sha256")
-      .update(token)
-      .digest("hex");
+    const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
 
     const user = await User.findOne({
       passwordResetToken: hashedToken,
@@ -752,21 +827,40 @@ exports.resetPassword = async (req, res) => {
     if (!user) {
       return res.status(400).json({
         success: false,
-        message: "This password-reset link is invalid or has expired. Please request a new one.",
+        message:
+          "This password-reset link is invalid or has expired. Please request a new one.",
       });
     }
 
-    user.password = await bcrypt.hash(password, 10);
+    const newPasswordHash = await bcrypt.hash(password, 10);
 
-    // Make the reset link single-use.
-    user.passwordResetToken = undefined;
-    user.passwordResetExpires = undefined;
+    const updatedUser = await User.findOneAndUpdate(
+      {
+        passwordResetToken: hashedToken,
+        passwordResetExpires: { $gt: new Date() },
+      },
+      {
+        $set: { password: newPasswordHash },
+        $unset: {
+          passwordResetToken: 1,
+          passwordResetExpires: 1,
+        },
+      },
+      { new: true },
+    );
 
-    await user.save();
+    if (!updatedUser) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "This password-reset link is invalid or has expired. Please request a new one.",
+      });
+    }
 
     return res.status(200).json({
       success: true,
-      message: "Your password has been reset successfully. You can now log in with your new password.",
+      message:
+        "Your password has been reset successfully. You can now log in with your new password.",
     });
   } catch (error) {
     console.error("Password reset failed:", error.message);
@@ -777,7 +871,5 @@ exports.resetPassword = async (req, res) => {
     });
   }
 };
-
-
 
 exports.generateToken = generateToken;

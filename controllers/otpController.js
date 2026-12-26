@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const User = require("../models/User");
 const OTP = require("../models/OTP");
 const bcrypt = require("bcryptjs");
@@ -23,6 +24,21 @@ const MAX_VERIFICATION_ATTEMPTS = 5;
 const canUseOTP = (user) =>
   user.accountType !== "fake" && ["user", "premium"].includes(user.role);
 
+const challengeMatchesRecord = (challenge, record) => {
+  if (!challenge || typeof challenge !== "string" || !record?.loginChallengeHash) {
+    return false;
+  }
+
+  const suppliedHash = crypto
+    .createHash("sha256")
+    .update(challenge)
+    .digest("hex");
+  const stored = Buffer.from(record.loginChallengeHash, "hex");
+  const supplied = Buffer.from(suppliedHash, "hex");
+
+  return stored.length === supplied.length && crypto.timingSafeEqual(stored, supplied);
+};
+
 // ===============================
 // GENERATE OTP
 // ===============================
@@ -33,9 +49,9 @@ const canUseOTP = (user) =>
 
 exports.sendOTP = async (req, res) => {
   try {
-    const { userId } = req.body;
+    const { userId, otpChallenge } = req.body;
 
-    if (!userId) {
+    if (!userId || !otpChallenge) {
       return res.status(400).json({
         success: false,
         message: "User ID is required",
@@ -61,9 +77,23 @@ exports.sendOTP = async (req, res) => {
       });
     }
 
+    const otpRecord = await OTP.findOne({ user: user._id }).select(
+      "+loginChallengeHash",
+    );
+
+    if (!challengeMatchesRecord(otpChallenge, otpRecord)) {
+      return res.status(403).json({
+        success: false,
+        message: "Invalid OTP login session.",
+        requiresOTP: true,
+        emailSent: false,
+      });
+    }
+
     const delivery = await otpDeliveryService.request({
       user,
       resend: true,
+      loginChallenge: otpChallenge,
     });
 
     if (delivery.status === "cooldown") {
@@ -119,9 +149,9 @@ exports.sendOTP = async (req, res) => {
 
 exports.verifyOTP = async (req, res) => {
   try {
-    const { userId, otp } = req.body;
+    const { userId, otpChallenge, otp } = req.body;
 
-    if (!userId || !otp) {
+    if (!userId || !otpChallenge || !otp) {
       return res.status(400).json({
         success: false,
         message: "User ID and OTP are required",
@@ -159,12 +189,19 @@ exports.verifyOTP = async (req, res) => {
     // Find OTP
     const otpRecord = await OTP.findOne({
       user: user._id,
-    });
+    }).select("+loginChallengeHash");
 
     if (!otpRecord) {
       return res.status(404).json({
         success: false,
         message: "No active verification code found. Please request a new OTP.",
+      });
+    }
+
+    if (!challengeMatchesRecord(otpChallenge, otpRecord)) {
+      return res.status(403).json({
+        success: false,
+        message: "Invalid OTP login session.",
       });
     }
 

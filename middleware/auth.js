@@ -26,6 +26,19 @@ module.exports = async (req, res, next) => {
       });
     }
 
+    if (user.role === "moderator") {
+      const status = user.subscription?.moderatorAccountStatus || "active";
+      if (status !== "active") {
+        return res.status(403).json({
+          success: false,
+          message:
+            status === "suspended"
+              ? "Your moderator account has been suspended."
+              : "Your moderator account has been deactivated.",
+        });
+      }
+    }
+
     req.user = user;
 
     next();

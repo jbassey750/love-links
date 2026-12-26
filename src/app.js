@@ -1,6 +1,10 @@
 const path = require("path");
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
+const swaggerUi = require("swagger-ui-express");
+const swaggerDocument = require("../config/swagger");
+const { globalLimiter } = require("../middleware/rateLimiters");
 
 const authRoutes = require("../routers/authRoutes");
 const matchRoutes = require("../routers/matchRoutes");
@@ -25,23 +29,39 @@ const moderatorStatsRoutes = require("../routers/moderatorStatsRoutes");
 
 const app = express();
 
+app.disable("x-powered-by");
+app.set("trust proxy", process.env.TRUST_PROXY ? 1 : false);
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: "cross-origin" },
+}));
+app.use(globalLimiter);
+
 console.log("CLIENT_URL:", process.env.CLIENT_URL);
 
 
-const allowedOrigins = [
+const allowedOrigins = new Set([
   process.env.CLIENT_URL,
   "http://localhost:5173",
   "http://localhost:5174",
+  "http://localhost:5000",
   "https://e-chat.miinify.com",
-].filter(Boolean);
+].filter(Boolean).map((origin) => origin.replace(/\/+$/, "")));
 
 const corsOptions = {
   origin: function (origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) {
+    if (!origin) {
       return callback(null, true);
     }
 
-    return callback(new Error("Not allowed by CORS"));
+    const normalizedOrigin = String(origin).replace(/\/+$/, "");
+    if (allowedOrigins.has(normalizedOrigin)) {
+      return callback(null, true);
+    }
+
+    const corsError = new Error("Origin not allowed by CORS");
+    corsError.status = 403;
+    corsError.code = "CORS_NOT_ALLOWED";
+    return callback(corsError);
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -54,34 +74,6 @@ const corsOptions = {
     "Last-Event-ID",
   ],
 };
-
-// Handle browser preflight requests explicitly.
-app.options(/.*/, (req, res) => {
-  const origin = req.headers.origin;
-
-  if (origin && !allowedOrigins.includes(origin)) {
-    return res.status(403).end();
-  }
-
-  if (origin) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Vary", "Origin");
-    res.setHeader("Access-Control-Allow-Credentials", "true");
-  }
-
-  res.setHeader(
-    "Access-Control-Allow-Methods",
-    "GET, POST, PUT, PATCH, DELETE, OPTIONS"
-  );
-
-  res.setHeader(
-    "Access-Control-Allow-Headers",
-    req.headers["access-control-request-headers"] ||
-      "Origin, X-Requested-With, Content-Type, Accept, Authorization"
-  );
-
-  return res.status(204).end();
-});
 
 app.use(cors(corsOptions));
 
@@ -119,9 +111,8 @@ app.use((req, res, next) => {
 
   next();
 });
-app.use(express.json());
-
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "32kb" }));
 app.use("/uploads", express.static(path.join(__dirname, "..", "uploads")));
 
 app.get("/", (req, res) => {
@@ -129,6 +120,11 @@ app.get("/", (req, res) => {
     success: true,
     message: "LoveLink API is running",
   });
+});
+
+app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+app.get("/api/docs.json", (req, res) => {
+  res.json(swaggerDocument);
 });
 
 app.use("/api/auth", authRoutes);
@@ -150,5 +146,25 @@ app.use("/api/diary", diaryRoutes);
 app.use("/api/date-plans", datePlanRoutes);
 app.use("/api/otp", otpRoutes);
 app.use("/api/events", eventRoutes);
+
+app.use((error, req, res, next) => {
+  if (error?.code === "CORS_NOT_ALLOWED") {
+    return res.status(403).json({
+      success: false,
+      message: "Origin not allowed by CORS.",
+    });
+  }
+
+  console.error("[Express] Unhandled request error:", {
+    method: req.method,
+    url: req.originalUrl,
+    message: error?.message,
+  });
+
+  return res.status(error?.status || 500).json({
+    success: false,
+    message: "Server request failed.",
+  });
+});
 
 module.exports = app;

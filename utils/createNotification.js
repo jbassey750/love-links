@@ -1,5 +1,6 @@
 const Notification = require("../models/Notification");
 const { publishToUser } = require("../services/realtimeEventService");
+const { sendChatFcmNotification } = require("../services/fcmNotificationService");
 
 const createNotification = async ({
   receiver,
@@ -22,6 +23,15 @@ const createNotification = async ({
   });
 
   await publishToUser(receiver, "new-notification", notification);
+
+  if (type === "message" || type === "match") {
+    await sendChatFcmNotification({
+      receiver,
+      title,
+      body: notificationBody,
+      data,
+    });
+  }
 
   return notification;
 };

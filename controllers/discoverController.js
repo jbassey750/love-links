@@ -2,6 +2,9 @@ const User = require("../models/User");
 const Match = require("../models/Match");
 const Like = require("../models/Like");
 
+const escapeRegex = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /**
  * Get users for Discover page
  */
@@ -79,7 +82,7 @@ exports.searchDiscoverUsers = async (req, res) => {
 
     if (search) {
       query.fullName = {
-        $regex: search,
+        $regex: escapeRegex(search),
         $options: "i",
       };
     }
@@ -121,14 +124,40 @@ exports.filterDiscoverUsers = async (req, res) => {
     if (minAge || maxAge) {
       filter.age = {};
 
-      if (minAge) filter.age.$gte = Number(minAge);
+      const parsedMinAge = Number(minAge);
+      const parsedMaxAge = Number(maxAge);
 
-      if (maxAge) filter.age.$lte = Number(maxAge);
+      if (minAge !== undefined) {
+        if (!Number.isInteger(parsedMinAge) || parsedMinAge < 18 || parsedMinAge > 99) {
+          return res.status(400).json({
+            success: false,
+            message: "Minimum age must be an integer between 18 and 99.",
+          });
+        }
+        filter.age.$gte = parsedMinAge;
+      }
+
+      if (maxAge !== undefined) {
+        if (!Number.isInteger(parsedMaxAge) || parsedMaxAge < 18 || parsedMaxAge > 99) {
+          return res.status(400).json({
+            success: false,
+            message: "Maximum age must be an integer between 18 and 99.",
+          });
+        }
+        filter.age.$lte = parsedMaxAge;
+      }
+
+      if (filter.age.$gte && filter.age.$lte && filter.age.$gte > filter.age.$lte) {
+        return res.status(400).json({
+          success: false,
+          message: "Minimum age cannot be greater than maximum age.",
+        });
+      }
     }
 
     if (location) {
       filter.location = {
-        $regex: location,
+        $regex: escapeRegex(location),
         $options: "i",
       };
     }

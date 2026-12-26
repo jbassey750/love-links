@@ -14,7 +14,7 @@ const createOtpDeliveryService = ({
   now = () => new Date(),
   generateCode = () => crypto.randomInt(100000, 1000000).toString(),
 } = {}) => ({
-  async request({ user, resend = false }) {
+  async request({ user, resend = false, loginChallenge = null }) {
     const requestedAt = now();
     let record = await otpModel.findOne({ user: user._id });
     const isActive = record && record.expiresAt > requestedAt;
@@ -22,10 +22,18 @@ const createOtpDeliveryService = ({
       record?.deliveryStatus === "sent" || Boolean(record?.emailSentAt);
 
     if (!resend && isActive && emailSent) {
+      const otpChallenge = crypto.randomBytes(32).toString("hex");
+      record.loginChallengeHash = crypto
+        .createHash("sha256")
+        .update(otpChallenge)
+        .digest("hex");
+      await record.save();
+
       return {
         status: "already_sent",
         record,
         emailSent: true,
+        otpChallenge,
         retryAfter: getRetryAfter(record.lastSentAt, requestedAt),
       };
     }
@@ -54,6 +62,12 @@ const createOtpDeliveryService = ({
 
     const code = generateCode();
     const otpHash = await bcrypt.hash(code, 10);
+    const otpChallenge = loginChallenge
+      ? null
+      : crypto.randomBytes(32).toString("hex");
+    const nextChallengeHash = loginChallenge
+      ? crypto.createHash("sha256").update(loginChallenge).digest("hex")
+      : crypto.createHash("sha256").update(otpChallenge).digest("hex");
     const expiresAt = new Date(
       requestedAt.getTime() + OTP_EXPIRATION_MINUTES * 60 * 1000,
     );
@@ -66,6 +80,7 @@ const createOtpDeliveryService = ({
           lastSentAt: record.lastSentAt,
           deliveryStatus: record.deliveryStatus,
           emailSentAt: record.emailSentAt,
+          loginChallengeHash: record.loginChallengeHash,
         }
       : null;
 
@@ -81,6 +96,7 @@ const createOtpDeliveryService = ({
         requestWindowStart: requestedAt,
         deliveryStatus: "pending",
         emailSentAt: null,
+        loginChallengeHash: nextChallengeHash,
       });
     } else {
       record.email = user.email;
@@ -91,6 +107,7 @@ const createOtpDeliveryService = ({
       record.requestWindowStart = record.requestWindowStart || requestedAt;
       record.deliveryStatus = "pending";
       record.emailSentAt = null;
+      record.loginChallengeHash = nextChallengeHash;
     }
 
     await record.save();
@@ -128,6 +145,7 @@ const createOtpDeliveryService = ({
       status: "sent",
       record,
       emailSent: true,
+      otpChallenge: otpChallenge || loginChallenge,
       retryAfter: RESEND_COOLDOWN_SECONDS,
     };
   },

@@ -7,6 +7,7 @@ const ALLOWED_TYPES = [
   "image/jpg",
   "image/png",
   "image/webp",
+  "image/jfif",
 ];
 
 const chatImageLimitMb = Number(process.env.CHAT_IMAGE_MAX_SIZE_MB);

@@ -36,6 +36,7 @@ router.get(
  */
 router.post(
   "/return/verify",
+  protect,
   verifyCheckoutReturn
 );
 
