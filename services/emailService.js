@@ -73,7 +73,7 @@ const logEmailFailure = (operation, error) => {
   );
 };
 
-const smtpPort = Number(process.env.SMTP_PORT || 465);
+const smtpPort = Number(process.env.SMTP_PORT || 587); 
 const smtpSecure =
   process.env.SMTP_SECURE === undefined
     ? smtpPort === 465
@@ -96,20 +96,69 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-transporter
-  .verify()
-  .then(() => {
-    console.log("SMTP connection and authentication successful");
-  })
-  .catch((error) => {
-    logEmailFailure("SMTP verification", error);
-  });
+const assertSmtpConfigured = () => {
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    const error = new Error("SMTP transport is not configured");
+    error.code = "SMTP_NOT_CONFIGURED";
+    throw error;
+  }
+};
+
+const sendViaResendApi = async ({ to, subject, html }) => {
+  if (!process.env.SMTP_PASS?.startsWith("re_")) {
+    const error = new Error("Resend API fallback key is not configured");
+    error.code = "RESEND_API_NOT_CONFIGURED";
+    throw error;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.SMTP_PASS}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: `Enamora <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
+        to: [to],
+        subject,
+        html,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const error = new Error("Resend API rejected the email request");
+      error.code = "RESEND_API_ERROR";
+      error.responseCode = response.status;
+      throw error;
+    }
+
+    const data = await response.json().catch(() => ({}));
+    return {
+      success: true,
+      messageId: data?.id,
+      provider: "resend-api",
+    };
+  } catch (error) {
+    if (error.name === "AbortError") {
+      error.code = "RESEND_API_TIMEOUT";
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
 
 /**
  * Send Enamora OTP email
  */
 const sendOTPEmail = async ({ email, otp, fullName }) => {
   try {
+    assertSmtpConfigured();
     const safeName = escapeHtml(fullName || "there");
     const mailOptions = {
       from: `"Enamora" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
@@ -152,14 +201,34 @@ const sendOTPEmail = async ({ email, otp, fullName }) => {
       `,
     };
 
-    const info = await transporter.sendMail(mailOptions);
-
-    console.log("OTP email sent:", info.messageId);
-
-    return {
-      success: true,
-      messageId: info.messageId,
-    };
+    try {
+      const info = await transporter.sendMail(mailOptions);
+      console.log("OTP email sent via SMTP:", info.messageId);
+      return {
+        success: true,
+        messageId: info.messageId,
+        provider: "smtp",
+      };
+    } catch (smtpError) {
+      logEmailFailure("OTP SMTP email", smtpError);
+      try {
+        const apiResult = await sendViaResendApi({
+          to: email,
+          subject: mailOptions.subject,
+          html: mailOptions.html,
+        });
+        console.log("OTP email sent via Resend API:", apiResult.messageId || "accepted");
+        return apiResult;
+      } catch (apiError) {
+        const deliveryError = new Error("Unable to send verification email");
+        Object.assign(deliveryError, {
+          code: apiError?.code || smtpError?.code,
+          responseCode: apiError?.responseCode || smtpError?.responseCode,
+          command: smtpError?.command,
+        });
+        throw deliveryError;
+      }
+    }
   } catch (error) {
     logEmailFailure("OTP email", error);
 
@@ -179,6 +248,7 @@ const sendOTPEmail = async ({ email, otp, fullName }) => {
  */
 const sendPasswordResetEmail = async ({ email, resetUrl, fullName }) => {
   try {
+    assertSmtpConfigured();
     const safeName = String(fullName || "there").replace(
       /[&<>"']/g,
       (char) =>
@@ -237,14 +307,34 @@ const sendPasswordResetEmail = async ({ email, resetUrl, fullName }) => {
       `,
     };
 
-    const info = await transporter.sendMail(mailOptions);
-
-    console.log("Password-reset email sent:", info.messageId);
-
-    return {
-      success: true,
-      messageId: info.messageId,
-    };
+    try {
+      const info = await transporter.sendMail(mailOptions);
+      console.log("Password-reset email sent via SMTP:", info.messageId);
+      return {
+        success: true,
+        messageId: info.messageId,
+        provider: "smtp",
+      };
+    } catch (smtpError) {
+      logEmailFailure("Password-reset SMTP email", smtpError);
+      try {
+        const apiResult = await sendViaResendApi({
+          to: email,
+          subject: mailOptions.subject,
+          html: mailOptions.html,
+        });
+        console.log("Password-reset email sent via Resend API:", apiResult.messageId || "accepted");
+        return apiResult;
+      } catch (apiError) {
+        const deliveryError = new Error("Unable to send password-reset email");
+        Object.assign(deliveryError, {
+          code: apiError?.code || smtpError?.code,
+          responseCode: apiError?.responseCode || smtpError?.responseCode,
+          command: smtpError?.command,
+        });
+        throw deliveryError;
+      }
+    }
   } catch (error) {
     logEmailFailure("Password-reset email", error);
 

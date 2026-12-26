@@ -81,6 +81,8 @@ const createOtpDeliveryService = ({
           deliveryStatus: record.deliveryStatus,
           emailSentAt: record.emailSentAt,
           loginChallengeHash: record.loginChallengeHash,
+          requestCount: record.requestCount,
+          requestWindowStart: record.requestWindowStart,
         }
       : null;
 
@@ -125,6 +127,8 @@ const createOtpDeliveryService = ({
         record.lastSentAt = null;
         record.deliveryStatus = "failed";
         record.emailSentAt = null;
+        record.requestCount = 0;
+        record.requestWindowStart = requestedAt;
       }
       await record.save();
       return {

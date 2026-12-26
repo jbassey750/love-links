@@ -30,7 +30,8 @@ const moderatorStatsRoutes = require("../routers/moderatorStatsRoutes");
 const app = express();
 
 app.disable("x-powered-by");
-app.set("trust proxy", process.env.TRUST_PROXY ? 1 : false);
+const trustProxySetting = String(process.env.TRUST_PROXY || "").trim().toLowerCase();
+app.set("trust proxy", ["true", "1"].includes(trustProxySetting) ? 1 : false);
 
 console.log("CLIENT_URL:", process.env.CLIENT_URL);
 
