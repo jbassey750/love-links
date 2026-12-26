@@ -95,6 +95,80 @@ const ensureMatchNotifications = async ({
     }),
   ]);
 
+const ensureNotification = async ({
+  receiver,
+  sender,
+  type,
+  title,
+  message,
+  data,
+  dedupeField,
+  dedupeValue,
+}) => {
+  const notification =
+    (await Notification.findOne({
+      receiver,
+      sender,
+      type,
+      [`data.${dedupeField}`]: dedupeValue,
+    })) ||
+    (await Notification.create({
+      receiver,
+      sender,
+      type,
+      title,
+      body: message,
+      data,
+    }));
+
+  try {
+    await publishToUser(receiver, "new-notification", notification);
+  } catch (error) {
+    console.error("Failed to publish notification event:", error.message);
+  }
+
+  return notification;
+};
+
+const publishMatchEvent = async (receiver, data) => {
+  try {
+    await publishToUser(receiver, "new-match", data);
+  } catch (error) {
+    console.error("Failed to publish new-match event:", error.message);
+  }
+};
+
+const ensureMatchNotifications = async ({
+  match,
+  chatId,
+  user,
+  targetUser,
+  userId,
+  targetUserId,
+}) =>
+  Promise.all([
+    ensureNotification({
+      receiver: targetUserId,
+      sender: userId,
+      type: "match",
+      title: "It's a Match! ❤️",
+      message: `${user.fullName} matched with you.`,
+      data: { matchId: match._id, chatId, userId },
+      dedupeField: "matchId",
+      dedupeValue: match._id,
+    }),
+    ensureNotification({
+      receiver: userId,
+      sender: targetUserId,
+      type: "match",
+      title: "It's a Match! ❤️",
+      message: `${targetUser.fullName} matched with you.`,
+      data: { matchId: match._id, chatId, userId: targetUserId },
+      dedupeField: "matchId",
+      dedupeValue: match._id,
+    }),
+  ]);
+
 /**
  * Like a user or create a match
  */
