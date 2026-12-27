@@ -1,7 +1,7 @@
 const DatePlan = require("../models/DatePlan");
 const User = require("../models/User");
 const Match = require("../models/Match");
-const Notification = require("../models/Notification");
+const createNotification = require("../utils/createNotification");
 
 // =====================================================
 // HELPER: CHECK ACTIVE MATCH
@@ -117,12 +117,12 @@ exports.createDate = async (req, res) => {
     // -----------------------------
     // Notification to partner
     // -----------------------------
-    await Notification.create({
+    await createNotification({
       receiver: partner,
       sender: req.user._id,
       type: "date",
       title: "New Date Plan",
-      body: `You have received a new date plan: ${title}`,
+      message: `You have received a new date plan: ${title}`,
       data: {
         datePlanId: datePlan._id,
       },
@@ -390,12 +390,12 @@ exports.updateDate = async (req, res) => {
     await datePlan.save();
 
     // Notify partner about update
-    await Notification.create({
+    await createNotification({
       receiver: datePlan.partner,
       sender: req.user._id,
       type: "date",
       title: "Date Plan Updated",
-      body: `Your date plan "${datePlan.title}" has been updated.`,
+      message: `Your date plan "${datePlan.title}" has been updated.`,
       data: {
         datePlanId: datePlan._id,
       },
@@ -457,12 +457,12 @@ exports.acceptDate = async (req, res) => {
 
     await datePlan.save();
 
-    await Notification.create({
+    await createNotification({
       receiver: datePlan.creator,
       sender: req.user._id,
       type: "date",
       title: "Date Accepted",
-      body: `Your date plan "${datePlan.title}" was accepted.`,
+      message: `Your date plan "${datePlan.title}" was accepted.`,
       data: {
         datePlanId: datePlan._id,
       },
@@ -520,12 +520,12 @@ exports.declineDate = async (req, res) => {
 
     await datePlan.save();
 
-    await Notification.create({
+    await createNotification({
       receiver: datePlan.creator,
       sender: req.user._id,
       type: "date",
       title: "Date Declined",
-      body: `Your date plan "${datePlan.title}" was declined.`,
+      message: `Your date plan "${datePlan.title}" was declined.`,
       data: {
         datePlanId: datePlan._id,
       },
@@ -593,12 +593,12 @@ exports.cancelDate = async (req, res) => {
     // Notify the other person
     const receiver = isCreator ? datePlan.partner : datePlan.creator;
 
-    await Notification.create({
+    await createNotification({
       receiver,
       sender: req.user._id,
       type: "date",
       title: "Date Cancelled",
-      body: `The date "${datePlan.title}" has been cancelled.`,
+      message: `The date "${datePlan.title}" has been cancelled.`,
       data: {
         datePlanId: datePlan._id,
       },
@@ -703,12 +703,12 @@ exports.completeDate = async (req, res) => {
 
     const receiver = isCreator ? datePlan.partner : datePlan.creator;
 
-    await Notification.create({
+    await createNotification({
       receiver,
       sender: req.user._id,
       type: "date",
       title: "Date Completed",
-      body: `Your date "${datePlan.title}" has been marked as completed.`,
+      message: `Your date "${datePlan.title}" has been marked as completed.`,
       data: {
         datePlanId: datePlan._id,
       },

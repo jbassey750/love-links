@@ -1,6 +1,6 @@
 const Chat = require("../models/Chat");
 const Message = require("../models/Message");
-const { publishToUser } = require("../services/realtimeEventService");
+const { emitToUser } = require("../services/realtimeSocketService");
  
 //... Get All Chats For One User ../
 
@@ -177,7 +177,7 @@ exports.deactivateChat = async (req, res) => {
 
     await Promise.all(
       chat.participants.map((userId) =>
-        publishToUser(userId, "chat-deactivated", {
+        emitToUser(userId, "chat-deactivated", {
         chatId: chat._id,
         isActive: false,
         }),

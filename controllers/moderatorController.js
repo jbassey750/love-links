@@ -1,9 +1,15 @@
 const Chat = require("../models/Chat");
 const { publishToUser } = require("../services/realtimeEventService");
+const { emitToUser } = require("../services/realtimeSocketService");
+const { sendChatFcmNotification } = require("../services/fcmNotificationService");
 const Message = require("../models/Message");
 const User = require("../models/User");
 const FakeAccountAssignment = require("../models/FakeAccountAssignment");
 const { checkExpiredAssignments } = require("../services/assignmentExpiryService");
+const { assignWaitingChats } = require("../services/realtimePresenceService");
+const {
+  countUnreadConversations,
+} = require("../services/unreadConversationService");
 
 const REPLY_CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -260,6 +266,7 @@ exports.replyAsFakeUser = async (req, res) => {
         eventError.message,
       );
     });
+    await assignWaitingChats(moderatorId);
 
     const populatedMessage = await Message.findById(newMessage._id)
       .populate("sender", "fullName username photo badge")
@@ -292,21 +299,31 @@ exports.replyAsFakeUser = async (req, res) => {
     );
 
     // Socket
-    await publishToUser(
-      assignment.realUser._id,
-      "new-message",
-      populatedMessage,
-    );
-
-    const unreadCount = await Message.countDocuments({
+    const realUserMessage = populatedMessage.toObject();
+    delete realUserMessage.moderator;
+    await emitToUser(assignment.realUser._id, "new-message", realUserMessage);
+    await sendChatFcmNotification({
       receiver: assignment.realUser._id,
-      seen: false,
-      deletedForEveryone: false,
+      title: assignment.fakeUser.fullName || "New message",
+      body: newMessage.message || "You have a new message.",
+      data: {
+        chatId: assignment.chat._id,
+        messageId: newMessage._id,
+      },
     });
-    await publishToUser(
+
+    const [unreadCount, unreadConversationCount] = await Promise.all([
+      Message.countDocuments({
+        receiver: assignment.realUser._id,
+        seen: false,
+        deletedForEveryone: false,
+      }),
+      countUnreadConversations(assignment.realUser._id),
+    ]);
+    await emitToUser(
       assignment.realUser._id,
-      "unread-message-count",
-      { unreadCount, chatId: assignment.chat._id },
+      "unread-conversation-count",
+      { unreadCount, unreadConversationCount, chatId: assignment.chat._id },
     );
 
 

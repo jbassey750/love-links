@@ -7,6 +7,7 @@ const Notification = require("../models/Notification");
 
 const { assignModerator } = require("../services/fakeAccountAssignmentService");
 const { publishToUser } = require("../services/realtimeEventService");
+const { sendChatFcmNotification } = require("../services/fcmNotificationService");
 
 const ensureNotification = async ({
   receiver,
@@ -18,26 +19,37 @@ const ensureNotification = async ({
   dedupeField,
   dedupeValue,
 }) => {
-  const notification =
-    (await Notification.findOne({
+  let notification = await Notification.findOne({
       receiver,
       sender,
       type,
       [`data.${dedupeField}`]: dedupeValue,
-    })) ||
-    (await Notification.create({
+    });
+  const isNewNotification = !notification;
+  if (isNewNotification) {
+    notification = await Notification.create({
       receiver,
       sender,
       type,
       title,
       body: message,
       data,
-    }));
+    });
+  }
 
   try {
     await publishToUser(receiver, "new-notification", notification);
   } catch (error) {
     console.error("Failed to publish notification event:", error.message);
+  }
+
+  if (isNewNotification && type === "match") {
+    await sendChatFcmNotification({
+      receiver,
+      title,
+      body: message,
+      data,
+    });
   }
 
   return notification;
@@ -428,6 +440,7 @@ exports.getMatches = async (req, res) => {
           chat: { $in: chatIds },
           receiver: userId,
           seen: false,
+          deletedForEveryone: false,
         },
       },
       {

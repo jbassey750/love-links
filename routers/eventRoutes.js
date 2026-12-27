@@ -75,6 +75,10 @@ router.get("/stream", protect, async (req, res) => {
         message: "Too many active real-time connections.",
       });
     }
+    if (closed || res.destroyed || res.writableEnded) {
+      unsubscribe();
+      return;
+    }
 
     presence = await connectPresence(req.user);
     if (closed || res.destroyed || res.writableEnded) {

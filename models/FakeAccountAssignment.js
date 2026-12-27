@@ -11,7 +11,7 @@ const FakeAccountAssignmentSchema = new mongoose.Schema(
     moderator: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
+      default: null,
     },
 
     realUser: {
@@ -59,6 +59,14 @@ const FakeAccountAssignmentSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+  },
+);
+
+FakeAccountAssignmentSchema.index(
+  { chat: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: "active" },
   },
 );
 

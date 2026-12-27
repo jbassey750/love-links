@@ -3,6 +3,7 @@ const FakeAccountAssignment = require("../models/FakeAccountAssignment");
 const RealtimeConnection = require("../models/RealtimeConnection");
 const User = require("../models/User");
 const { publishToUser } = require("./realtimeEventService");
+const { emitToUser } = require("./realtimeSocketService");
 const {
   reserveModerator,
   releaseModeratorReservation,
@@ -29,7 +30,7 @@ const publishPresence = async (userId, status) => {
 
     await Promise.all(
       [...recipientIds].map((recipientId) =>
-        publishToUser(recipientId, "user-status-changed", {
+        emitToUser(recipientId, "user-status-changed", {
           userId: userIdStr,
           status,
         }).catch((err) => {
@@ -171,4 +172,5 @@ module.exports = {
   heartbeatPresence,
   disconnectPresence,
   clearExpiredPresence,
+  assignWaitingChats,
 };

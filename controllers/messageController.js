@@ -10,7 +10,11 @@ const {
   saveImage,
 } = require("../services/chatImageStorage");
 const mongoose = require("mongoose");
-const { publishToUser } = require("../services/realtimeEventService");
+const { emitToUser } = require("../services/realtimeSocketService");
+const { sendChatFcmNotification } = require("../services/fcmNotificationService");
+const {
+  countUnreadConversations,
+} = require("../services/unreadConversationService");
 
 const FakeAccountAssignment = require("../models/FakeAccountAssignment");
 const {
@@ -95,6 +99,56 @@ exports.sendMessage = async (req, res) => {
       });
     }
 
+    let assignment = null;
+    if (receiver.accountType === "fake") {
+      try {
+        assignment = await FakeAccountAssignment.findOne({
+          fakeUser: receiver._id,
+          realUser: senderId,
+          chat: chat._id,
+          status: "active",
+        }).populate("moderator");
+
+        if (!assignment) {
+          assignment = await assignModerator({
+            fakeUserId: receiver._id,
+            realUserId: senderId,
+            chatId: chat._id,
+          });
+        } else {
+          const now = new Date();
+          const isExpired =
+            assignment.expiresAt && now >= new Date(assignment.expiresAt);
+
+          if (isExpired) {
+            const renewedAssignment = await renewAssignmentIfPossible(
+              assignment._id,
+            );
+            assignment = renewedAssignment || await transferAssignment(assignment._id);
+          }
+        }
+
+        if (!assignment) {
+          assignment = await FakeAccountAssignment.findOne({
+            fakeUser: receiver._id,
+            realUser: senderId,
+            chat: chat._id,
+            status: "active",
+          }).populate("moderator");
+        }
+      } catch (assignmentError) {
+        console.error("Fake account assignment failed before message persistence:", {
+          message: assignmentError.message,
+          code: assignmentError.code,
+        });
+        return res.status(503).json({
+          success: false,
+          code: "MODERATOR_ASSIGNMENT_UNAVAILABLE",
+          message: "Unable to prepare this conversation for moderator review. Please try again.",
+        });
+      }
+    }
+
     let imageFileId = null;
 
     if (hasImage) {
@@ -141,87 +195,22 @@ exports.sendMessage = async (req, res) => {
       throw messageError;
     }
 
-    // ===================================================
-    // Fake account routing
-    // ===================================================
-
-    if (receiver.accountType === "fake") {
-      try {
-        let assignment = await FakeAccountAssignment.findOne({
-          fakeUser: receiver._id,
-          realUser: senderId,
-          chat: chat._id,
-          status: "active",
-        }).populate("moderator");
-
-        /**
-         * No assignment exists.
-         * Create one for an online moderator.
-         */
-        if (!assignment) {
-          assignment = await assignModerator({
-            fakeUserId: receiver._id,
-            realUserId: senderId,
+    req.pendingFakeAccountAssignmentEvent =
+      assignment?.status === "active" &&
+      assignment.expiresAt > new Date() &&
+      assignment?.moderator?._id
+        ? {
+            moderatorId: assignment.moderator._id,
+            assignmentId: assignment._id,
             chatId: chat._id,
-          });
-        } else {
-          const now = new Date();
-
-          const isExpired =
-            assignment.expiresAt && now >= new Date(assignment.expiresAt);
-
-          if (isExpired) {
-            /**
-             * Check whether the current moderator can keep the
-             * conversation.
-             *
-             * If they are the only online moderator, this renews
-             * their 5-minute session.
-             */
-            const renewedAssignment = await renewAssignmentIfPossible(
-              assignment._id,
-            );
-
-            if (renewedAssignment) {
-              assignment = renewedAssignment;
-            } else {
-              /**
-               * Another moderator is available.
-               * Transfer the assignment.
-               */
-              assignment = await transferAssignment(assignment._id);
-            }
+            fakeUser: receiver,
+            realUser: req.user,
+            message: newMessage,
+            assignedAt: assignment.assignedAt,
+            expiresAt: assignment.expiresAt,
+            status: assignment.status,
           }
-        }
-
-        if (
-          assignment?.status === "active" &&
-          assignment.expiresAt > new Date() &&
-          assignment?.moderator?._id
-        ) {
-          await publishToUser(
-            assignment.moderator._id,
-            "fake-account-message",
-            {
-              assignmentId: assignment._id,
-              chatId: chat._id,
-              fakeUser: receiver,
-              realUser: req.user,
-              message: newMessage,
-
-              // IMPORTANT:
-              // Send the actual assignment timer to frontend.
-              assignedAt: assignment.assignedAt,
-              expiresAt: assignment.expiresAt,
-
-              status: assignment.status,
-            },
-          );
-        }
-      } catch (assignmentError) {
-        console.error("Fake account assignment error:", assignmentError);
-      }
-    }
+        : null;
 
     const sender = await User.findById(senderId);
 
@@ -292,16 +281,42 @@ exports.sendMessage = async (req, res) => {
     );
     console.log("Chat latest message checked:", chat._id.toString());
 
-    await publishToUser(receiverId, "new-message", newMessage.toObject());
-
-    const receiverUnreadCount = await Message.countDocuments({
+    await emitToUser(receiverId, "new-message", newMessage.toObject());
+    await sendChatFcmNotification({
       receiver: receiverId,
-      seen: false,
-      deletedForEveryone: false,
+      title: req.user.fullName || "New message",
+      body: newMessage.message || "Sent you a photo.",
+      data: {
+        chatId: chat._id,
+        messageId: newMessage._id,
+      },
     });
-    await publishToUser(receiverId, "unread-message-count", {
-      unreadCount: receiverUnreadCount,
+
+    if (req.pendingFakeAccountAssignmentEvent) {
+      const assignmentEvent = req.pendingFakeAccountAssignmentEvent;
+      await emitToUser(
+        assignmentEvent.moderatorId,
+        "fake-account-message",
+        assignmentEvent,
+      ).catch((eventError) => {
+        console.warn("[Moderator] Assignment event failed:", eventError.message);
+      });
+    }
+
+    const [unreadMessageCount, unreadConversationCount] = await Promise.all([
+      Message.countDocuments({
+        receiver: receiverId,
+        seen: false,
+        deletedForEveryone: false,
+      }),
+      countUnreadConversations(receiverId),
+    ]);
+    await emitToUser(receiverId, "unread-conversation-count", {
+      unreadCount: unreadMessageCount,
+      unreadConversationCount,
       chatId: chat._id,
+    }).catch((eventError) => {
+      console.warn("[Unread] Message count event failed:", eventError.message);
     });
 
     const remainingPoints =
@@ -464,19 +479,16 @@ exports.getMessages = async (req, res) => {
     // for this fake-account conversation
     // =====================================================
 
-    let isAssignedModerator = false;
+    let moderatorAssignment = null;
 
     if (req.user.role === "moderator") {
-      const assignment = await FakeAccountAssignment.findOne({
+      moderatorAssignment = await FakeAccountAssignment.findOne({
         chat: chatId,
         moderator: req.user._id,
         status: "active",
       });
-
-      if (assignment) {
-        isAssignedModerator = true;
-      }
     }
+    const isAssignedModerator = Boolean(moderatorAssignment);
 
     // =====================================================
     // Authorization
@@ -489,17 +501,60 @@ exports.getMessages = async (req, res) => {
       });
     }
 
+    if (isAssignedModerator && moderatorAssignment.fakeUser) {
+      const unreadIncomingMessages = await Message.find({
+        chat: chatId,
+        sender: moderatorAssignment.realUser,
+        receiver: moderatorAssignment.fakeUser,
+        seen: false,
+        deletedForEveryone: false,
+      })
+        .select("_id")
+        .lean();
+      const markedMessages = await Promise.all(
+        unreadIncomingMessages.map((message) =>
+          Message.findOneAndUpdate(
+            { _id: message._id, seen: false },
+            { $set: { seen: true } },
+            { new: true },
+          )
+            .select("_id")
+            .lean(),
+        ),
+      );
+      const seenEventResults = await Promise.allSettled(
+        markedMessages
+          .filter(Boolean)
+          .map((message) =>
+            emitToUser(moderatorAssignment.realUser, "message-seen", {
+              messageId: message._id,
+              seenBy: moderatorAssignment.fakeUser,
+              chatId: chat._id,
+            }),
+          ),
+      );
+      seenEventResults.forEach((eventResult) => {
+        if (eventResult.status === "rejected") {
+          console.warn("[Moderator] Failed to publish message-seen event:", eventResult.reason?.message);
+        }
+      });
+    }
+
     // =====================================================
     // Get complete conversation
     // =====================================================
 
-    const messages = await Message.find({
+    const messagesQuery = Message.find({
       chat: chatId,
       deletedForEveryone: false,
     })
       .populate("sender", "fullName username photo badge role accountType")
       .populate("receiver", "fullName username photo badge role accountType")
       .sort({ createdAt: 1, _id: 1 });
+    if (req.user.role !== "moderator") {
+      messagesQuery.select("-moderator");
+    }
+    const messages = await messagesQuery;
 
     // =====================================================
     // Response
@@ -523,21 +578,25 @@ exports.getMessages = async (req, res) => {
 //... Mark Message as Seen ../
 exports.getUnreadMessageCount = async (req, res) => {
   try {
-    const unreadCount = await Message.countDocuments({
-      receiver: req.user._id,
-      seen: false,
-      deletedForEveryone: false,
-    });
+    const [unreadCount, unreadConversationCount] = await Promise.all([
+      Message.countDocuments({
+        receiver: req.user._id,
+        seen: false,
+        deletedForEveryone: false,
+      }),
+      countUnreadConversations(req.user._id),
+    ]);
 
     return res.status(200).json({
       success: true,
       unreadCount,
+      unreadConversationCount,
     });
   } catch (error) {
-    console.error("Get unread message count error:", error);
+    console.error("Get unread conversation count error:", error);
     return res.status(500).json({
       success: false,
-      message: "Unable to retrieve unread message count.",
+      message: "Unable to retrieve unread conversation count.",
     });
   }
 };
@@ -586,26 +645,45 @@ exports.markChatAsSeen = async (req, res) => {
       { $set: { seen: true } },
     );
 
-    const unreadCount = await Message.countDocuments({
-      receiver: req.user._id,
-      seen: false,
-      deletedForEveryone: false,
-    });
+    const [unreadCount, unreadConversationCount] = await Promise.all([
+      Message.countDocuments({
+        receiver: req.user._id,
+        seen: false,
+        deletedForEveryone: false,
+      }),
+      countUnreadConversations(req.user._id),
+    ]);
 
-    await publishToUser(chat.participants, "chat-read", {
+    const readEvent = {
       chatId: chat._id,
       readBy: req.user._id,
       updatedCount: result.modifiedCount,
       unreadCount,
+      unreadConversationCount,
+    };
+    const readEventResults = await Promise.allSettled(
+      chat.participants.map((participantId) =>
+        emitToUser(participantId, "chat-read", readEvent),
+      ),
+    );
+    readEventResults.forEach((eventResult) => {
+      if (eventResult.status === "rejected") {
+        console.warn("[Messages] Failed to publish chat-read event:", eventResult.reason?.message);
+      }
     });
-    await publishToUser(req.user._id, "unread-message-count", {
+    await emitToUser(req.user._id, "unread-conversation-count", {
       unreadCount,
+      unreadConversationCount,
       chatId: chat._id,
+    }).catch((eventError) => {
+      console.warn("[Unread] Message count event failed:", eventError.message);
     });
 
     return res.status(200).json({
       success: true,
       updatedCount: result.modifiedCount,
+      unreadCount,
+      unreadConversationCount,
     });
   } catch (error) {
     console.error("Mark chat as seen error:", error);
@@ -691,20 +769,24 @@ exports.markAsSeen = async (req, res) => {
       chatId: chat._id,
     };
 
-    const unreadCount = await Message.countDocuments({
-      receiver: req.user._id,
-      seen: false,
-      deletedForEveryone: false,
-    });
+    const [unreadCount, unreadConversationCount] = await Promise.all([
+      Message.countDocuments({
+        receiver: req.user._id,
+        seen: false,
+        deletedForEveryone: false,
+      }),
+      countUnreadConversations(req.user._id),
+    ]);
 
-    await publishToUser(req.user._id, "unread-message-count", {
+    await emitToUser(req.user._id, "unread-conversation-count", {
       unreadCount,
+      unreadConversationCount,
       chatId: chat._id,
     });
 
     const publishResults = await Promise.allSettled(
       chat.participants.map((participantId) =>
-        publishToUser(participantId, "message-seen", seenEvent),
+        emitToUser(participantId, "message-seen", seenEvent),
       ),
     );
     publishResults.forEach((result) => {
@@ -761,7 +843,7 @@ exports.editMessage = async (req, res) => {
     if (chat) {
       await Promise.all(
         chat.participants.map((participantId) =>
-          publishToUser(participantId, "message-edited", msg.toObject()),
+          emitToUser(participantId, "message-edited", msg.toObject()),
         ),
       );
     }
@@ -811,7 +893,7 @@ exports.deleteMessage = async (req, res) => {
     if (chat) {
       await Promise.all(
         chat.participants.map((participantId) =>
-          publishToUser(participantId, "message-deleted", {
+          emitToUser(participantId, "message-deleted", {
             messageId: message._id,
             chatId: chat._id,
           }),

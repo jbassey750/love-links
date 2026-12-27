@@ -665,7 +665,8 @@ exports.moderatorLogin = async (req, res) => {
         role: user.role,
         accountType: user.accountType,
         status: user.status,
-        moderatorAccountStatus: user.moderatorAccountStatus || "active",
+        moderatorAccountStatus:
+          user.subscription?.moderatorAccountStatus || "active",
       },
     });
   } catch (error) {

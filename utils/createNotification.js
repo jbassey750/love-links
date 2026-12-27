@@ -22,7 +22,13 @@ const createNotification = async ({
     data,
   });
 
-  await publishToUser(receiver, "new-notification", notification);
+  if (type !== "message") {
+    try {
+      await publishToUser(receiver, "new-notification", notification);
+    } catch (error) {
+      console.error("Failed to publish notification event:", error.message);
+    }
+  }
 
   if (type === "message" || type === "match") {
     await sendChatFcmNotification({

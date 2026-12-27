@@ -39,7 +39,7 @@ const getOnlineModerators = () =>
   User.find({
     role: "moderator",
     status: "online",
-  }).select("_id fullName username photo status role accountType");
+  }).select("_id fullName username photo status role accountType subscription");
 
 const expiredAssignmentFilter = (assignment, now) => ({
   _id: assignment._id,
@@ -109,11 +109,15 @@ const checkExpiredAssignments = async () => {
         const assignedModeratorIdSet = new Set(
           assignedModeratorIds.map((id) => id.toString()),
         );
-        const availableModerators = onlineModerators.filter(
-          (moderator) =>
+        const availableModerators = onlineModerators.filter((moderator) => {
+          const accountStatus =
+            moderator.subscription?.moderatorAccountStatus || "active";
+          return (
+            accountStatus === "active" &&
             moderator._id.toString() !== previousModeratorId.toString() &&
-            !assignedModeratorIdSet.has(moderator._id.toString()),
-        );
+            !assignedModeratorIdSet.has(moderator._id.toString())
+          );
+        });
         const shuffledModerators = availableModerators.sort(
           () => Math.random() - 0.5,
         );

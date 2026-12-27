@@ -12,7 +12,7 @@ const getAvailableModerators = async (excludeModeratorId = null) => {
   const moderators = await User.find({
     role: "moderator",
     status: "online",
-  }).select("_id fullName username photo status role accountType");
+  }).select("_id fullName username photo status role accountType subscription");
   const activeModeratorIds = await FakeAccountAssignment.distinct("moderator", {
     status: "active",
     expiresAt: { $gt: new Date() },
@@ -21,12 +21,16 @@ const getAvailableModerators = async (excludeModeratorId = null) => {
     activeModeratorIds.map((id) => id.toString()),
   );
 
-  return moderators.filter(
-    (moderator) =>
+  return moderators.filter((moderator) => {
+    const accountStatus =
+      moderator.subscription?.moderatorAccountStatus || "active";
+    return (
+      accountStatus === "active" &&
       (!excludeModeratorId ||
         moderator._id.toString() !== excludeModeratorId.toString()) &&
-      !activeModeratorIdSet.has(moderator._id.toString()),
-  );
+      !activeModeratorIdSet.has(moderator._id.toString())
+    );
+  });
 };
 
 /**
@@ -279,7 +283,36 @@ const assignModerator = async (arg1, arg2, arg3) => {
   console.log("=======================================");
 
   if (!moderators.length) {
-    throw new Error("No moderators are currently online.");
+    const waitingAt = new Date();
+    if (waitingAssignment) {
+      await FakeAccountAssignment.findOneAndUpdate(
+        { _id: waitingAssignment._id, status: "transferred", respondedAt: null },
+        {
+          $set: {
+            moderator: null,
+            assignedAt: waitingAt,
+            expiresAt: getFiveMinuteExpiry(waitingAt),
+            releasedAt: waitingAt,
+            replyClaimedAt: null,
+          },
+        },
+      );
+      return FakeAccountAssignment.findById(waitingAssignment._id)
+        .populate("fakeUser")
+        .populate("realUser")
+        .populate("chat");
+    }
+
+    return FakeAccountAssignment.create({
+      chat: chatId,
+      fakeUser: fakeUserId,
+      realUser: realUserId,
+      moderator: null,
+      status: "transferred",
+      assignedAt: waitingAt,
+      expiresAt: getFiveMinuteExpiry(waitingAt),
+      releasedAt: waitingAt,
+    });
   }
 
   let randomModerator = null;
@@ -304,7 +337,36 @@ const assignModerator = async (arg1, arg2, arg3) => {
   }
 
   if (!randomModerator) {
-    throw new Error("No moderators are currently available.");
+    const waitingAt = new Date();
+    if (waitingAssignment) {
+      await FakeAccountAssignment.findOneAndUpdate(
+        { _id: waitingAssignment._id, status: "transferred", respondedAt: null },
+        {
+          $set: {
+            moderator: null,
+            assignedAt: waitingAt,
+            expiresAt: getFiveMinuteExpiry(waitingAt),
+            releasedAt: waitingAt,
+            replyClaimedAt: null,
+          },
+        },
+      );
+      return FakeAccountAssignment.findById(waitingAssignment._id)
+        .populate("fakeUser")
+        .populate("realUser")
+        .populate("chat");
+    }
+
+    return FakeAccountAssignment.create({
+      chat: chatId,
+      fakeUser: fakeUserId,
+      realUser: realUserId,
+      moderator: null,
+      status: "transferred",
+      assignedAt: waitingAt,
+      expiresAt: getFiveMinuteExpiry(waitingAt),
+      releasedAt: waitingAt,
+    });
   }
 
   const assignedAt = new Date();
@@ -341,11 +403,31 @@ const assignModerator = async (arg1, arg2, arg3) => {
         expiresAt,
       });
     }
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    assignment = await FakeAccountAssignment.findOne({
+      chat: chatId,
+      status: "active",
+    })
+      .populate("moderator")
+      .populate("fakeUser")
+      .populate("realUser")
+      .populate("chat");
   } finally {
     await releaseModeratorReservation(
       randomModerator._id,
       moderatorReservation,
     );
+  }
+  if (!assignment) {
+    assignment = await FakeAccountAssignment.findOne({
+      chat: chatId,
+      status: "active",
+    })
+      .populate("moderator")
+      .populate("fakeUser")
+      .populate("realUser")
+      .populate("chat");
   }
   if (!assignment) return null;
 

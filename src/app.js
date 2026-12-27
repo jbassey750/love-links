@@ -43,6 +43,7 @@ const allowedOrigins = new Set([
   "https://enamora-app.com",
   "https://e-chat.miinify.com",
 ].filter(Boolean).map((origin) => origin.replace(/\/+$/, "")));
+app.locals.allowedOrigins = [...allowedOrigins];
 
 const corsOptions = {
   origin: function (origin, callback) {

@@ -5,6 +5,7 @@ const http = require("http");
 
 const app = require("./app"); 
 const connectDB = require("../db/mongooes");
+const initializeSocketServer = require("../socket/socketServer");
 
 const {
   initializeRealtimeEvents,
@@ -26,6 +27,7 @@ process.on("uncaughtException", (error) => {
 });
 
 const server = http.createServer(app);
+initializeSocketServer(server, app.locals.allowedOrigins);
 
 const PORT = process.env.PORT || 5000;
 

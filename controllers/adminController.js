@@ -8,6 +8,11 @@ const FakeAccountAssignment = require("../models/FakeAccountAssignment");
 
 const createNotification = require("../utils/createNotification");
 const { publishToUser } = require("../services/realtimeEventService");
+const { emitToUser } = require("../services/realtimeSocketService");
+const { sendChatFcmNotification } = require("../services/fcmNotificationService");
+const {
+  countUnreadConversations,
+} = require("../services/unreadConversationService");
 const { assignModerator } = require("../services/fakeAccountAssignmentService");
 
 
@@ -1267,7 +1272,7 @@ exports.startAdminConversation = async (req, res) => {
       },
     );
 
-    await publishToUser(recipient._id, "new-message", {
+    await emitToUser(recipient._id, "new-message", {
       ...newMessage.toObject(),
       chat: chat._id,
       senderType: "fake",
@@ -1279,14 +1284,27 @@ exports.startAdminConversation = async (req, res) => {
         accountType: "fake",
       },
     });
-
-    const unreadCount = await Message.countDocuments({
+    await sendChatFcmNotification({
       receiver: recipient._id,
-      seen: false,
-      deletedForEveryone: false,
+      title: fakeUser.fullName || "New message",
+      body: newMessage.message || "You have a new message.",
+      data: {
+        chatId: chat._id,
+        messageId: newMessage._id,
+      },
     });
-    await publishToUser(recipient._id, "unread-message-count", {
+
+    const [unreadCount, unreadConversationCount] = await Promise.all([
+      Message.countDocuments({
+        receiver: recipient._id,
+        seen: false,
+        deletedForEveryone: false,
+      }),
+      countUnreadConversations(recipient._id),
+    ]);
+    await emitToUser(recipient._id, "unread-conversation-count", {
       unreadCount,
+      unreadConversationCount,
       chatId: chat._id,
     });
 
@@ -1509,7 +1527,7 @@ exports.getModeratorMonitoring = async (req, res) => {
       role: "moderator",
     })
       .select(
-        "_id fullName username email photo status moderatorAccountStatus createdAt"
+        "_id fullName username email photo status subscription createdAt"
       )
       .sort({ createdAt: -1 });
 
@@ -1572,7 +1590,7 @@ exports.getModeratorMonitoring = async (req, res) => {
           photo: moderator.photo,
           status: moderator.status,
           moderatorAccountStatus:
-            moderator.moderatorAccountStatus || "active",
+            moderator.subscription?.moderatorAccountStatus || "active",
 
           messagesToday,
           activeChatsToday,
@@ -1641,7 +1659,8 @@ exports.updateModeratorStatus = async (req, res) => {
       });
     }
 
-    moderator.moderatorAccountStatus = status;
+    moderator.subscription = moderator.subscription || {};
+    moderator.subscription.moderatorAccountStatus = status;
 
     // If the admin deactivates/suspends the moderator,
     // remove their online presence.
@@ -1663,7 +1682,8 @@ exports.updateModeratorStatus = async (req, res) => {
         username: moderator.username,
         email: moderator.email,
         status: moderator.status,
-        moderatorAccountStatus: moderator.moderatorAccountStatus,
+        moderatorAccountStatus:
+          moderator.subscription?.moderatorAccountStatus || "active",
       },
     });
   } catch (error) {
