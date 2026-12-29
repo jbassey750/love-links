@@ -439,6 +439,7 @@ exports.getMatches = async (req, res) => {
         $match: {
           chat: { $in: chatIds },
           receiver: userId,
+          sender: { $ne: userId },
           seen: false,
           deletedForEveryone: false,
         },

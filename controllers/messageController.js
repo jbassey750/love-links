@@ -306,6 +306,7 @@ exports.sendMessage = async (req, res) => {
     const [unreadMessageCount, unreadConversationCount] = await Promise.all([
       Message.countDocuments({
         receiver: receiverId,
+        sender: { $ne: receiverId },
         seen: false,
         deletedForEveryone: false,
       }),
@@ -581,6 +582,7 @@ exports.getUnreadMessageCount = async (req, res) => {
     const [unreadCount, unreadConversationCount] = await Promise.all([
       Message.countDocuments({
         receiver: req.user._id,
+        sender: { $ne: req.user._id },
         seen: false,
         deletedForEveryone: false,
       }),
@@ -639,6 +641,7 @@ exports.markChatAsSeen = async (req, res) => {
       {
         chat: chatId,
         receiver: req.user._id,
+        sender: { $ne: req.user._id },
         seen: false,
         deletedForEveryone: false,
       },
@@ -648,6 +651,7 @@ exports.markChatAsSeen = async (req, res) => {
     const [unreadCount, unreadConversationCount] = await Promise.all([
       Message.countDocuments({
         receiver: req.user._id,
+        sender: { $ne: req.user._id },
         seen: false,
         deletedForEveryone: false,
       }),
@@ -743,7 +747,12 @@ exports.markAsSeen = async (req, res) => {
     }
 
     const updatedMessage = await Message.findOneAndUpdate(
-      { _id: message._id, receiver: req.user._id, seen: false },
+      {
+        _id: message._id,
+        receiver: req.user._id,
+        sender: { $ne: req.user._id },
+        seen: false,
+      },
       { $set: { seen: true } },
       { new: true },
     );
@@ -772,6 +781,7 @@ exports.markAsSeen = async (req, res) => {
     const [unreadCount, unreadConversationCount] = await Promise.all([
       Message.countDocuments({
         receiver: req.user._id,
+        sender: { $ne: req.user._id },
         seen: false,
         deletedForEveryone: false,
       }),

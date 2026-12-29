@@ -315,6 +315,7 @@ exports.replyAsFakeUser = async (req, res) => {
     const [unreadCount, unreadConversationCount] = await Promise.all([
       Message.countDocuments({
         receiver: assignment.realUser._id,
+        sender: { $ne: assignment.realUser._id },
         seen: false,
         deletedForEveryone: false,
       }),

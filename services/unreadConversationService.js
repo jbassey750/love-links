@@ -5,6 +5,7 @@ const countUnreadConversations = async (userId) => {
 
   const chatIds = await Message.distinct("chat", {
     receiver: userId,
+    sender: { $ne: userId },
     seen: false,
     deletedForEveryone: false,
   });

@@ -18,7 +18,12 @@ const sendChatFcmNotification = async ({ receiver, title, body, data = {} }) => 
     const user = await User.findById(receiver).select("+fcmTokens");
     const tokens = [...new Set((user?.fcmTokens || []).filter(Boolean))];
 
-    if (!tokens.length) return { sent: 0, failed: 0, invalidTokens: [] };
+    if (!tokens.length) {
+      console.warn("[FCM] No registered device tokens for recipient.", {
+        receiver: receiver?.toString?.() || receiver,
+      });
+      return { sent: 0, failed: 0, invalidTokens: [] };
+    }
 
     const messaging = getMessaging();
     const result = await messaging.sendEachForMulticast({

@@ -1297,6 +1297,7 @@ exports.startAdminConversation = async (req, res) => {
     const [unreadCount, unreadConversationCount] = await Promise.all([
       Message.countDocuments({
         receiver: recipient._id,
+        sender: { $ne: recipient._id },
         seen: false,
         deletedForEveryone: false,
       }),
